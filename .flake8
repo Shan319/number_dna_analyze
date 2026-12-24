@@ -1,0 +1,6 @@
+[flake8]
+max-line-length = 100
+exclude = venv,.git,__pycache__,.mypy_cache,data
+# 測試要先把專案根目錄加進 sys.path 才能匯入
+per-file-ignores = tests/*:E402
+extend-ignore = W503,W504

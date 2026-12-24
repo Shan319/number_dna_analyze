@@ -1,2 +1,15 @@
 
+# yaml
+pyyaml==6.0.2
+types-PyYAML==6.0.12.2
+
+# console
+colorama==0.4.6
+types-colorama==0.4.15.12
+
+# pydantic
+pydantic==2.11.5
+pydantic_core==2.33.2
+
+# cryptography
 cryptography==40.0.2

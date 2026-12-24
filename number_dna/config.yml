@@ -1,0 +1,18 @@
+# service_name 是 log 的檔名，也是 log 中 <> 內名稱的開頭
+project_name: "數字 DNA 分析器"
+service_name: "number_dna"
+description: "以易經......"
+system_integrator: "台大 103(下)什麼課作業"
+note: ""
+
+## log，只在啟動時讀取
+# url    : log 存放的資料夾，相對路徑以專案根目錄為準
+# level  : debug, info, warning, error, critical
+# levels : 有自己等級的部分，名稱同 log 中 <> 內的名稱（前面的 number_dna. 可省略），
+#          沒列出的依 level，例如
+#            levels:
+#              WebServer: "info"      # 不記錄每一個請求
+log:
+  url: "logs"
+  level: "debug"
+  levels: {}

@@ -1,0 +1,135 @@
+/* 換主題色只需改 --theme（淺色模式, 深色模式），其餘皆為中性灰 */
+:root {
+  color-scheme: light dark;
+  --theme: light-dark(#b8321f, #ee7a66);
+  --on-theme: light-dark(#fff, #1c1c1c);
+  --theme-soft: color-mix(in srgb, var(--theme) 14%, var(--bg));
+  --bg: light-dark(#fff, #1c1c1c);
+  --ink: light-dark(#222, #ededed);
+  --muted: light-dark(#616161, #b0b0b0);
+  --line: light-dark(#dcdcdc, #3d3d3d);
+  --soft: light-dark(#f5f5f5, #272727);
+  --gray: light-dark(#808080, #8f8f8f);
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-height: 100vh;
+  display: grid; grid-template-columns: 360px minmax(0, 1fr);
+  background: var(--bg); color: var(--ink);
+  font: 16px/1.6 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+}
+h1, h2, h3, p, ul, dl, dd { margin: 0; padding: 0; }
+ul { list-style: none; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
+
+/* 左側：輸入與歷史 */
+aside { background: var(--soft); border-inline-end: 1px solid var(--line); padding: 28px 24px; }
+aside h1 { font-size: 26px; line-height: 1.2; margin-bottom: 24px; }
+aside h2 { font-size: 16px; margin-bottom: 8px; }
+fieldset { border: 0; padding: 0; margin: 0 0 20px; }
+legend { padding: 0; margin-bottom: 8px; font-weight: 700; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips label { position: relative; }
+.chips input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.chips span { display: block; background: var(--bg); padding: 7px 13px; border: 1px solid var(--line); border-radius: 6px; }
+.chips input:checked + span { background: var(--theme); border-color: var(--theme); color: var(--on-theme); font-weight: 700; }
+.chips input:focus-visible + span { outline: 2px solid var(--theme); outline-offset: 2px; }
+.field { display: block; margin-top: 12px; }
+.field span, .hint { font-size: 14px; color: var(--muted); }
+.field input {
+  display: block; width: 100%; height: 46px; margin-top: 4px; padding: 0 12px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 18px;
+}
+details { margin-bottom: 20px; }
+summary { cursor: pointer; padding: 8px 0; }
+details[open] summary { margin-bottom: 8px; }
+.primary {
+  width: 100%; height: 50px; border: 0; border-radius: 6px;
+  background: var(--theme); color: var(--on-theme); font-size: 18px; font-weight: 700;
+}
+.primary:hover { background: color-mix(in srgb, var(--theme) 86%, var(--ink)); }
+.primary:disabled { opacity: .6; cursor: wait; }
+.tools { display: flex; gap: 4px; margin: 8px 0 28px; }
+.tools button { flex: 1; min-height: 44px; border: 0; background: none; font-size: 14px; color: var(--muted); border-radius: 6px; }
+.tools button:hover { color: var(--ink); background: var(--line); }
+#errors { border: 1px solid var(--theme); background: var(--theme-soft); padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; font-size: 15px; }
+#history { max-height: 340px; overflow-y: auto; border-top: 1px solid var(--line); }
+#history li { display: flex; border-bottom: 1px solid var(--line); }
+#history li.empty { padding: 12px 0; color: var(--muted); font-size: 14px; }
+#history button { background: none; border: 0; }
+#history .open { flex: 1; text-align: start; padding: 8px; overflow-wrap: anywhere; }
+#history .open small { display: block; font-size: 13px; color: var(--muted); }
+#history .open:hover { background: var(--line); }
+#history [aria-current] { background: var(--theme-soft); }
+#history .del { width: 56px; font-size: 14px; color: var(--muted); }
+#history .del:hover { color: var(--ink); background: var(--line); }
+
+/* 右側：結果 */
+main { padding: 32px clamp(16px, 4vw, 56px) 64px; max-width: 1180px; outline: 0; }
+main h2 { font-size: 32px; line-height: 1.2; overflow-wrap: anywhere; }
+main h3 { font-size: 20px; margin-bottom: 4px; }
+main section { margin-top: 44px; }
+.note { color: var(--muted); font-size: 15px; }
+
+/* 磁場序列：吉星在軸線上方、凶星在下方 */
+.scroll { overflow-x: auto; }
+.strand { display: flex; margin-top: 20px; }
+.strand li { flex: 1 0 58px; display: grid; grid-template-rows: 84px 84px; text-align: center; }
+.strand.flat li { grid-template-rows: 84px; }
+.strand div { margin: 0 1px; padding: 10px 2px; display: flex; flex-direction: column; justify-content: center; line-height: 1.3; font-size: 15px; }
+.strand b { font-size: 24px; font-variant-numeric: tabular-nums; }
+.strand .good { grid-row: 1; background: var(--theme-soft); border-bottom: 4px solid var(--theme); border-radius: 6px 6px 0 0; }
+.strand .bad { grid-row: 2; background: var(--soft); border-top: 4px solid var(--gray); border-radius: 0 0 6px 6px; }
+.strand .none { grid-row: 1; background: var(--soft); border-bottom: 4px solid var(--muted); }
+
+/* 吉凶占比 */
+.ratio { display: flex; gap: 2px; height: 28px; margin: 12px 0 6px; }
+.ratio i { border-radius: 4px; }
+.good-fill { background: var(--theme); }
+.bad-fill { background: var(--gray); }
+.ratio-labels { display: flex; justify-content: space-between; gap: 16px; }
+
+/* 各磁場次數 */
+table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+th, td { text-align: start; padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); }
+thead th { font-size: 14px; color: var(--muted); font-weight: 400; }
+tbody th { width: 5em; }
+td.num { width: 5em; font-variant-numeric: tabular-nums; }
+.bar { display: block; height: 16px; border-radius: 0 4px 4px 0; }
+.log { margin-top: 14px; }
+
+/* 幸運數字 */
+.head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px; }
+.head form { display: flex; align-items: center; gap: 8px; }
+.head input { width: 72px; height: 44px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.btn { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.btn:hover { background: var(--soft); }
+.numbers { margin-top: 14px; border-top: 1px solid var(--line); }
+.numbers li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.numbers b { font-size: 28px; line-height: 1.2; letter-spacing: .06em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; min-width: 6em; }
+.numbers p { flex: 1 1 220px; color: var(--muted); font-size: 15px; }
+
+/* 磁場說明 */
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 28px 36px; margin-top: 16px; }
+.fields h4 { margin: 0; font-size: 18px; }
+.tag { display: inline-block; margin-inline-start: 8px; padding: 1px 8px; border-radius: 4px; font-size: 13px; font-weight: 400; background: var(--line); }
+.tag.good { background: var(--theme); color: var(--on-theme); }
+.fields dl { margin-top: 6px; display: grid; grid-template-columns: 3em 1fr; gap: 4px 8px; font-size: 15px; }
+.fields dt { color: var(--muted); }
+.pairs { font-variant-numeric: tabular-nums; }
+
+#toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+  padding: 10px 18px; border-radius: 6px; background: var(--ink); color: var(--bg);
+  visibility: hidden;
+}
+#toast.show { visibility: visible; }
+
+@media (max-width: 860px) {
+  body { grid-template-columns: minmax(0, 1fr); }
+  aside { border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  #history { max-height: 220px; }
+}
