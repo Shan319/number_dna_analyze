@@ -52,6 +52,11 @@ def is_valid_birth(s: str) -> bool:
         return False
 
 
+def is_valid_plate(s: str) -> bool:
+    """檢查車牌是否為英數字，中間可有一個連字號"""
+    return bool(re.fullmatch(r"[0-9A-Za-z]+-?[0-9A-Za-z]+", s))
+
+
 def is_valid_custom(s: str) -> bool:
     return s.isascii() and s.isalnum()
 
@@ -76,7 +81,7 @@ def validate_all(input_data: InputData) -> List[str]:
     input_type = input_data.input_type
     input_value = input_data.input_value
     if input_type == InputType.NONE or input_value == "":
-        errors.append("請至少提供一種輸入數據（姓名、身分證、生日、手機或自定義）")
+        errors.append("請至少提供一種輸入數據（姓名、身分證、生日、手機、車牌或自定義）")
     elif input_type == InputType.NAME:
         if not is_valid_name(input_value):
             errors.append("姓名格式錯誤，僅限中文字")
@@ -89,6 +94,9 @@ def validate_all(input_data: InputData) -> List[str]:
     elif input_type == InputType.BIRTH:
         if not is_valid_birth(input_value):
             errors.append("生日格式錯誤，需為 yyyy/mm/dd")
+    elif input_type == InputType.PLATE:
+        if not is_valid_plate(input_value):
+            errors.append("車牌格式錯誤，僅限英文字母、數字與一個連字號")
     elif input_type == InputType.CUSTOM:
         if not is_valid_custom(input_value):
             errors.append("自定義格式錯誤，僅限英文字母與數字")

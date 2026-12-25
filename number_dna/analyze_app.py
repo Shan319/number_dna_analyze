@@ -23,7 +23,7 @@ import re
 import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, List
 from urllib.parse import unquote, urlsplit
 
 from pydantic import ValidationError
@@ -34,18 +34,24 @@ if __name__ == "__main__":
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from number_dna import storage
-from number_dna.analysis import analyze, describe_number, generate_numbers
+from number_dna.analysis import analyze, fields_to_resolve, fixed_digits, generate_numbers
 from number_dna.config import get_main_config
-from number_dna.field_analyzer import load_strokes, pair_to_field, to_pairs
+from number_dna.field_analyzer import counted_fields, load_strokes, to_items
+from number_dna.interpretation import (continued_fields, dominant_fields, match_themes,
+                                       name_stages, time_label)
 from number_dna.log_provider import get_exception_message, get_logger, init_log
-from number_dna.models import InputData, ResultData
+from number_dna.models import InputData, InputType, ResultData
+from number_dna.number_analyzer import adjust_counts
 from number_dna.paths import STATIC_DIR
+from number_dna.recommendation_engine import suggested_length, unresolved
+from number_dna.rules import BAD_FIELDS, FIELDS, pair_strength
 from number_dna.validators import validate_all
 from number_dna.webutil import is_direct_host, lan_ip, static_asset_version
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_BODY_SIZE = 64 * 1024
+MAX_DISCARD_SIZE = 1024 * 1024  # 過大的內文最多讀掉多少，再多就直接中斷
 MAX_NUMBER_COUNT = 20
 
 # 不用 mimetypes：它在 Windows 讀登錄檔，.js 可能被改成 text/plain
@@ -142,20 +148,59 @@ def page_html() -> bytes:
 # ---------- 資料轉換 ----------
 
 
+def fields_json() -> List[Dict[str, Any]]:
+    return [{"name": name, "good": rule.good, "keywords": rule.keywords, "pairs": rule.strength}
+            for name, rule in FIELDS.items()]
+
+
 def result_json(history_id: str, result: ResultData) -> Dict[str, Any]:
-    """前端顯示一筆分析結果所需的資料。"""
+    """前端顯示一筆分析結果所需的資料。
+
+    數對、時段與本命組合沒有存檔，由輸入重新推算；若與存檔的磁場序列不符
+    （規則或筆劃修改前的紀錄），則只給存檔的磁場名稱。
+    """
+    input_type, value = result.input_data.input_type, result.input_data.input_value
     data = result.model_dump(mode="json", exclude={"input_data"})
     data["id"] = history_id
     data["input"] = result.input_data.model_dump(mode="json")
 
-    # 數對沒有存檔，由輸入重新推算；若與存檔的磁場序列不符（舊版規則產生
-    # 的紀錄），則只給磁場名稱
-    fields = (result.raw_analysis or "").split()
-    pairs = to_pairs(result.input_data.input_type, result.input_data.input_value)
-    if [pair_to_field(pair) for pair in pairs] != fields:
-        pairs = [""] * len(fields)
-    data["sequence"] = [{"pair": p, "field": f} for p, f in zip(pairs, fields)]
+    items = to_items(input_type, value)
+    counts, adjusted, _ = adjust_counts(counted_fields(items))
+    saved_fields = (result.raw_analysis or "").split()
+    is_same = [item.field for item in items] == saved_fields
+    data["outdated"] = not is_same or adjusted != result.adjusted_counts
+    if is_same:
+        data["sequence"] = [{
+            "pair": item.pair,
+            "field": item.field,
+            "strength": pair_strength(item.pair),
+            "time": time_label(input_type, item),
+            "mark": item.mark.value,
+            "continues": continued,
+        } for item, continued in zip(items, continued_fields(items))]
+    else:
+        data["sequence"] = [{"field": field} for field in saved_fields]
+
+    if is_same and input_type == InputType.NAME:
+        data["stages"] = name_stages(value)
+    if is_same and input_type == InputType.ID:
+        data["profile"] = {"types": dominant_fields(counts), "count": max(counts.values()),
+                           "themes": match_themes(value, items, counts)}
+
+    carried = fields_to_resolve(result.adjusted_counts, result.input_data)
+    data["to_resolve"] = {name: carried[name] for name in BAD_FIELDS if name in carried}
+    data["suggested_length"] = suggested_length(carried, fixed_digits(result.input_data))
     return data
+
+
+def number_json(number: str, result: ResultData) -> Dict[str, Any]:
+    """一組幸運數字的磁場，以及使用後還沒有化解的凶星。"""
+    return {
+        "sequence": [{"pair": item.pair, "field": item.field}
+                     for item in to_items(InputType.CUSTOM, number)],
+        "unresolved": unresolved(number, fields_to_resolve(result.adjusted_counts,
+                                                           result.input_data)),
+    }
 
 
 # ---------- Handler ----------
@@ -202,6 +247,8 @@ class AnalyzeHandler(BaseHTTPRequestHandler):
         if not length.isdigit():
             raise RequestError(411, "缺少資料長度")
         if int(length) > MAX_BODY_SIZE:
+            # 沒讀完就關閉連線，客戶端可能只看到連線中斷而收不到錯誤訊息
+            self.rfile.read(min(int(length), MAX_DISCARD_SIZE))
             raise RequestError(413, "送出的資料過大")
         body = self.rfile.read(int(length))
         # 限定 JSON，其他網站的表單才無法跨站送出請求
@@ -250,7 +297,7 @@ class AnalyzeHandler(BaseHTTPRequestHandler):
             self._send_json({"errors": ["伺服器發生錯誤，詳情請見 log"]}, 500)
 
     def _get(self, path: str) -> None:
-        number = re.fullmatch(r"/api/numbers/([0-9A-Za-z]+)", path)
+        number = re.fullmatch(r"/api/histories/(\w+)/numbers/([0-9A-Za-z]+)", path)
         history = re.fullmatch(r"/api/histories/(\w+)", path)
         if path == "/":
             self._send_bytes(page_html(), "text/html; charset=utf-8")
@@ -261,8 +308,10 @@ class AnalyzeHandler(BaseHTTPRequestHandler):
                 "saved": storage.load_settings().model_dump(mode="json"),
                 "defaults": InputData().model_dump(mode="json"),
             })
+        elif path == "/api/fields":
+            self._send_json(fields_json())
         elif number:
-            self._send_json([{"pair": p, "field": f} for p, f in describe_number(number[1])])
+            self._send_json(number_json(number[2], self._load_history(number[1])))
         elif path == "/api/histories":
             self._serve_histories()
         elif history:
@@ -336,8 +385,7 @@ class AnalyzeHandler(BaseHTTPRequestHandler):
         self._send_json(generate_numbers(result.adjusted_counts, result.input_data, count))
 
     def log_message(self, fmt: str, *args: object) -> None:
-        """每個請求一行，記到程式的 log 而不是直接印到 stderr。"""
-        _log.debug(fmt % args)
+        pass  # 保持 log 乾淨，不記錄每個請求與連線逾時
 
 
 class QuietHTTPServer(ThreadingHTTPServer):

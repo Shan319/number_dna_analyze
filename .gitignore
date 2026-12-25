@@ -175,4 +175,8 @@ cython_debug/
 
 data/
 **/*.json
+!resources/rules/*.json
 **/*key
+
+# 原書掃描檔（超過 GitHub 單檔 100 MB 的上限）
+resources/*.pdf

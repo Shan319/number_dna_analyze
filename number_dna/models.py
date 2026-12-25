@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, NamedTuple, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -21,6 +21,7 @@ class InputType(str, Enum):
     ID = "身分證"
     PHONE = "手機號碼"
     BIRTH = "生日"
+    PLATE = "車牌"
     CUSTOM = "自定義"
 
 
@@ -30,6 +31,26 @@ class FixDigitsPosition(str, Enum):
     BEGIN = "前"
     CENTER = "中"
     END = "後"
+
+
+class PairMark(str, Enum):
+    """不是直接由輸入相鄰兩碼組成的數對。值即畫面上顯示的標籤。"""
+    NONE = ""
+    VIRTUAL = "虛設"  # 身分證 A~I 開頭虛設的 0，只用來對齊時段，不計次數
+    CYCLIC = "循環"  # 姓名、車牌的末碼接回首碼
+
+
+class FieldItem(NamedTuple):
+    """磁場序列中的一個數對。
+
+    start、end 是數對的兩個數字在原字串中的位置，中間略過的 5 也算在內，
+    所以 end - start 就是這個磁場占幾個時間單位。
+    """
+    pair: str
+    field: str
+    start: int
+    end: int
+    mark: PairMark = PairMark.NONE
 
 
 def _default_input_values() -> Dict[str, str]:
@@ -80,9 +101,9 @@ class ResultData(BaseModel):
 
     input_data: InputData
     raw_analysis: Optional[str] = None  # 原始磁場序列（以空白分隔）
-    counts: Dict[str, int] = {}  # 原始磁場計數
-    adjusted_counts: Dict[str, int] = {}  # 套用進階規則後的磁場計數
-    adjusted_log: List[str] = []  # 進階規則的調整紀錄
+    counts: Dict[str, int] = {}  # 原始磁場計數（不含虛設的數對）
+    adjusted_counts: Dict[str, int] = {}  # 吉凶抵消後的磁場計數
+    adjusted_log: List[str] = []  # 套用了哪些化解規則
     recommendations: List[str] = []  # 推薦的幸運數字
     field_details: Dict[str, FieldDetail] = {}
     errors: List[str] = []  # 無法分析的原因

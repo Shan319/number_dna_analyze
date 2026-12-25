@@ -77,13 +77,31 @@ main section { margin-top: 44px; }
 /* 磁場序列：吉星在軸線上方、凶星在下方 */
 .scroll { overflow-x: auto; }
 .strand { display: flex; margin-top: 20px; }
-.strand li { flex: 1 0 58px; display: grid; grid-template-rows: 84px 84px; text-align: center; }
-.strand.flat li { grid-template-rows: 84px; }
-.strand div { margin: 0 1px; padding: 10px 2px; display: flex; flex-direction: column; justify-content: center; line-height: 1.3; font-size: 15px; }
+.strand li { flex: 1 0 64px; display: grid; grid-template-rows: auto 100px 100px; text-align: center; }
+.strand.flat li { grid-template-rows: auto 100px; }
+.strand small { font-size: 13px; color: var(--muted); }
+.strand div { margin: 0 1px; padding: 2px; display: flex; flex-direction: column; justify-content: center; line-height: 1.3; font-size: 15px; }
+/* 高度代表強度，1 最強 */
+.strand .level1 { height: 100px; }
+.strand .level2 { height: 92px; }
+.strand .level3 { height: 84px; }
+.strand .level4 { height: 76px; }
 .strand b { font-size: 24px; font-variant-numeric: tabular-nums; }
-.strand .good { grid-row: 1; background: var(--theme-soft); border-bottom: 4px solid var(--theme); border-radius: 6px 6px 0 0; }
-.strand .bad { grid-row: 2; background: var(--soft); border-top: 4px solid var(--gray); border-radius: 0 0 6px 6px; }
-.strand .none { grid-row: 1; background: var(--soft); border-bottom: 4px solid var(--muted); }
+.strand .good { grid-row: 2; align-self: end; background: var(--theme-soft); border-bottom: 4px solid var(--theme); border-radius: 6px 6px 0 0; }
+.strand .bad { grid-row: 3; background: var(--soft); border-top: 4px solid var(--gray); border-radius: 0 0 6px 6px; }
+.strand .none { grid-row: 2; align-self: end; background: var(--soft); border-bottom: 4px solid var(--muted); }
+.strand .marked { background: none; outline: 1px dashed var(--line); outline-offset: -1px; }
+
+/* 舊規則的紀錄 */
+.outdated { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0; padding: 10px 14px; background: var(--soft); border-radius: 6px; font-size: 15px; }
+.outdated p { flex: 1 1 260px; }
+
+/* 本命組合 */
+.themes { columns: 330px 2; column-gap: 36px; margin-top: 16px; }
+.themes > div { margin-bottom: 24px; break-inside: avoid; }
+.themes h4 { margin: 0 0 4px; font-size: 18px; }
+.themes li { padding: 6px 0; border-bottom: 1px solid var(--line); line-height: 1.45; }
+.themes small { display: block; font-size: 13px; color: var(--muted); }
 
 /* 吉凶占比 */
 .ratio { display: flex; gap: 2px; height: 28px; margin: 12px 0 6px; }
@@ -111,6 +129,7 @@ td.num { width: 5em; font-variant-numeric: tabular-nums; }
 .numbers li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .numbers b { font-size: 28px; line-height: 1.2; letter-spacing: .06em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; min-width: 6em; }
 .numbers p { flex: 1 1 220px; color: var(--muted); font-size: 15px; }
+.numbers small { display: block; font-size: 14px; color: var(--ink); }
 
 /* 磁場說明 */
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 28px 36px; margin-top: 16px; }

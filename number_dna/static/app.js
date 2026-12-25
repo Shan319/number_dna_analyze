@@ -1,22 +1,14 @@
 "use strict";
 
 const TYPES = {
-  "姓名": { label: "中文姓名", hint: "依筆劃數分析，僅限中文字" },
+  "姓名": { label: "中文姓名", hint: "依康熙筆劃分析，僅限中文字" },
   "身分證": { label: "身分證字號", hint: "1 個大寫字母加 9 位數字" },
   "手機號碼": { label: "手機號碼", hint: "09 開頭的 10 位數字", mode: "numeric" },
   "生日": { label: "生日", hint: "西元年月日", type: "date" },
-  "自定義": { label: "英數字組合", hint: "例如車牌、帳號，英文字母會換成 01–26" },
+  "車牌": { label: "車牌號碼", hint: "例如 ABC-1234，英文字母會換成 1–26" },
+  "自定義": { label: "英數字組合", hint: "例如帳號、英文名字，英文字母會換成 1–26" },
 };
-const FIELDS = [
-  { name: "生氣", good: true, about: "主人緣、平安、進步", pairs: "14 41 67 76 39 93 28 82" },
-  { name: "天醫", good: true, about: "主健康、貴人、智慧", pairs: "13 31 68 86 49 94 27 72" },
-  { name: "延年", good: true, about: "主和諧、執行力、開業", pairs: "19 91 78 87 34 43 26 62" },
-  { name: "伏位", good: true, about: "主平靜、潛力、耐心", pairs: "00 11 22 33 44 66 77 88 99" },
-  { name: "絕命", good: false, about: "大凶，破財、衝動、劫難", pairs: "12 21 69 96 84 48 37 73" },
-  { name: "五鬼", good: false, about: "中凶，主變動、小人、災厄", pairs: "18 81 97 79 36 63 42 24" },
-  { name: "六煞", good: false, about: "凶星，意外、失財、爛桃花", pairs: "16 61 74 47 38 83 92 29" },
-  { name: "禍害", good: false, about: "小凶，口舌、意外、疾病", pairs: "17 71 98 89 64 46 32 23" },
-];
+let FIELDS = []; // 八大磁場，啟動時由 /api/fields 取得
 const kind = (name) => {
   const field = FIELDS.find((f) => f.name === name);
   return field ? (field.good ? "good" : "bad") : "none";
@@ -213,24 +205,59 @@ function showWelcome() {
   markCurrent();
   $("main").replaceChildren(
     el("h2", {}, "八大磁場"),
-    el("p", { className: "note" }, "數字兩兩配對，每一對屬於一種磁場。輸入資料後，就能看到自己的磁場序列與推薦的幸運數字。"),
+    el("p", { className: "note" }, "數字兩兩配對，每一對屬於一種磁場（以下由強到弱排列）。輸入資料後，就能看到自己的磁場序列與推薦的幸運數字。"),
     el("div", { className: "fields" }, FIELDS.map((f) => el("div", {},
       el("h4", {}, f.name, tag(f.name)),
-      el("p", {}, f.about),
-      el("p", { className: "note pairs" }, f.pairs)))));
+      el("p", {}, f.keywords),
+      el("p", { className: "note pairs" }, f.pairs.map((level) => level.join(" ")).join("　"))))));
 }
 
-function strand(sequence) {
+function strand(sequence, label) {
   const oneSided = sequence.every(({ field }) => kind(field) !== "bad") ? " flat" : "";
-  return el("div", { className: "scroll", tabIndex: 0, role: "group", "aria-label": "磁場序列" },
-    el("ul", { className: `strand${oneSided}` }, sequence.map(({ pair, field }) =>
-      el("li", {}, el("div", { className: kind(field) }, pair ? el("b", {}, pair) : null, field)))));
+  return el("div", { className: "scroll", tabIndex: 0, role: "group", "aria-label": label },
+    el("ul", { className: `strand${oneSided}` }, sequence.map((item) => {
+      const note = item.mark || (item.continues && `延續${item.continues}`);
+      return el("li", {},
+        item.time || item.label ? el("small", {}, [item.label, item.time].filter(Boolean).join(" ")) : null,
+        el("div", { className: `${kind(item.field)} level${item.strength || 4}${item.mark ? " marked" : ""}` },
+          item.pair ? el("b", {}, item.pair) : null, item.field, note ? el("small", {}, note) : null));
+    })));
+}
+
+/** 序列圖中用到的標示，只說明實際出現的。 */
+function strandNote(type, sequence) {
+  return [
+    `${type}的磁場序列，吉星在上、凶星在下`,
+    sequence.some((s) => s.strength) ? "，色塊越高強度越強。" : "。",
+    sequence.some((s) => s.mark === "虛設") ? "「虛設」只用來對齊年齡，不計次數。" : "",
+    sequence.some((s) => s.mark === "循環") ? "「循環」是末碼接回首碼。" : "",
+    type === "手機號碼" ? "從啟用日起每組走一週，走完再循環。" : "",
+  ].join("");
+}
+
+function outdatedNote(result) {
+  const button = el("button", { type: "button", className: "btn" }, "重新分析");
+  button.addEventListener("click", () => { fillForm(result.input); $("form").requestSubmit(); });
+  return el("div", { className: "outdated" },
+    el("p", {}, "這筆紀錄是用修改前的規則分析的，重新分析會以目前的規則另存一筆。"), button);
+}
+
+function profileSection({ types, count, themes }) {
+  const about = (name) => FIELDS.find((f) => f.name === name)?.keywords;
+  return el("section", {},
+    el("h3", {}, `本命${types.map((t) => `${t}型`).join("、")}`),
+    el("p", { className: "note" }, `最多的磁場是${types.join("、")}（${types.length > 1 ? "各 " : ""}${count} 組）：${types.map(about).join("；")}`),
+    el("div", { className: "themes" }, themes.map(({ name, traits }) => el("div", {},
+      el("h4", {}, name),
+      el("ul", {}, traits.map(({ text, when }) =>
+        el("li", {}, text, el("small", {}, when.join("、")))))))),
+    el("p", { className: "note log" }, "灰字是符合的組合。以上為命理書中的說法，僅供參考。"));
 }
 
 function balance(counts) {
   const sum = (good) => FIELDS.filter((f) => f.good === good).reduce((n, f) => n + (counts[f.name] || 0), 0);
   const good = sum(true), bad = sum(false), total = good + bad;
-  if (!total) return [el("p", { className: "note" }, "吉凶磁場已全部互相抵銷。")];
+  if (!total) return [el("p", { className: "note" }, "吉凶磁場已全部互相抵消。")];
   const segment = (n, name) => {
     if (!n) return null;
     const node = el("i", { className: name });
@@ -250,10 +277,10 @@ function countsTable(before, after) {
   const names = [...FIELDS.map((f) => f.name), ...Object.keys(before).filter((n) => kind(n) === "none")]
     .filter((n) => before[n] || after[n]);
   return el("table", {},
-    el("thead", {}, el("tr", {}, ["磁場", "原始", "調整後", ""].map((t) => el("th", { scope: "col" }, t)))),
+    el("thead", {}, el("tr", {}, ["磁場", "原始", "抵消後", ""].map((t) => el("th", { scope: "col" }, t)))),
     el("tbody", {}, names.map((name) => {
       const n = after[name] || 0;
-      const bar = el("span", { className: `bar ${kind(name)}-fill`, title: `${name}：原始 ${before[name] || 0}，調整後 ${n}` });
+      const bar = el("span", { className: `bar ${kind(name)}-fill`, title: `${name}：原始 ${before[name] || 0}，抵消後 ${n}` });
       bar.style.width = `${n / max * 100}%`;
       return el("tr", {}, el("th", { scope: "row" }, name),
         el("td", { className: "num" }, String(before[name] || 0)),
@@ -266,15 +293,38 @@ async function copy(text) {
   toast(`已複製 ${text}`);
 }
 
+const listCounts = (counts) => Object.entries(counts).map(([name, n]) => `${name} ×${n}`).join("、");
+
+function luckyNote({ adjusted_counts: counts, to_resolve: toResolve, suggested_length: length, input }) {
+  const ignored = Object.fromEntries(Object.entries(counts)
+    .filter(([name]) => kind(name) === "bad" && !(name in toResolve)));
+  const needed = Object.keys(toResolve).length > 0;
+  return [
+    needed ? `要化解的凶星：${listCounts(toResolve)}。` : "",
+    needed && Number(input.digits_length) < length
+      ? `全部化解約需 ${length} 位數，目前設定 ${input.digits_length} 位，只能化解一部分。` : "",
+    Object.keys(ignored).length ? `依「抵消凶星」的設定，沒有處理：${listCounts(ignored)}。` : "",
+  ].join("") || "沒有需要化解的凶星。";
+}
+
+/** 使用一組幸運數字後的結果。 */
+function outcome({ sequence, unresolved }, toResolve) {
+  if (Object.keys(unresolved).length) return `還剩 ${listCounts(unresolved)}`;
+  const had = Object.keys(toResolve).length || sequence.some((s) => kind(s.field) === "bad");
+  return had ? "凶星全部化解" : "全部都是吉星";
+}
+
 function luckySection(result) {
   const list = el("ul", { className: "numbers" });
   const render = async (numbers) => {
-    const parts = await Promise.all(numbers.map((n) => api("GET", `/api/numbers/${encodeURIComponent(n)}`)));
+    const parts = await Promise.all(numbers.map((n) =>
+      api("GET", `/api/histories/${result.id}/numbers/${encodeURIComponent(n)}`)));
     list.replaceChildren(...numbers.map((number, i) => {
       const button = el("button", { type: "button", className: "btn", "aria-label": `複製 ${number}` }, "複製");
       button.addEventListener("click", guard(() => copy(number)));
       return el("li", {}, el("b", {}, number),
-        el("p", {}, parts[i].map((p) => `${p.pair} ${p.field}`).join("、")), button);
+        el("p", {}, parts[i].sequence.map((p) => `${p.pair} ${p.field}`).join("、"),
+          el("small", {}, outcome(parts[i], result.to_resolve))), button);
     }));
     if (!numbers.length) list.append(el("li", {}, "沒有可用的幸運數字推薦"));
   };
@@ -285,7 +335,8 @@ function luckySection(result) {
     render(await api("POST", `/api/histories/${result.id}/numbers`, { count: Number(count.value) }))));
   guard(() => render(result.recommendations))();
   return el("section", {},
-    el("div", { className: "head" }, el("h3", {}, "推薦幸運數字"), form), list);
+    el("div", { className: "head" }, el("h3", {}, "推薦幸運數字"), form),
+    el("p", { className: "note" }, luckyNote(result)), list);
 }
 
 function detailsSection(details) {
@@ -305,15 +356,20 @@ function showResult(result, focus) {
   const type = result.input.input_type;
   $("main").replaceChildren(
     el("h2", {}, result.input.input_values[type] || type),
-    el("p", { className: "note" }, `${type}的磁場序列，吉星在上、凶星在下`),
-    strand(result.sequence),
+    result.outdated ? outdatedNote(result) : "",
+    el("p", { className: "note" }, strandNote(type, result.sequence)),
+    strand(result.sequence, "磁場序列"),
+    result.stages ? el("section", {}, el("h3", {}, "人生階段"),
+      el("p", { className: "note" }, "以 70 歲平均分給每個字，用該字的筆劃看磁場"),
+      strand(result.stages, "人生階段")) : "",
     el("section", {}, el("h3", {}, "吉凶能量占比"),
-      el("p", { className: "note" }, "依進階規則抵銷後的結果"), balance(result.adjusted_counts)),
+      el("p", { className: "note" }, "依化解規則抵消後的結果"), balance(result.adjusted_counts)),
     luckySection(result),
+    result.profile ? profileSection(result.profile) : "",
     el("section", {}, el("h3", {}, "各磁場次數"),
       countsTable(result.counts, result.adjusted_counts),
       el("p", { className: "note log" }, result.adjusted_log.length
-        ? `套用的進階規則：${result.adjusted_log.join(" ")}` : "沒有套用任何進階規則")),
+        ? `已化解：${result.adjusted_log.join("；")}` : "沒有可以互相抵消的磁場")),
     detailsSection(result.field_details));
   if (focus) {
     $("main").focus({ preventScroll: true });
@@ -322,8 +378,9 @@ function showResult(result, focus) {
 }
 
 // ===== 啟動 =====
-showWelcome();
 guard(async () => {
+  FIELDS = await api("GET", "/api/fields");
+  showWelcome();
   const settings = await api("GET", "/api/settings");
   defaults = settings.defaults;
   fillForm(settings.saved);

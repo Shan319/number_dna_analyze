@@ -7,14 +7,16 @@
 
 數字DNA分析器是一個基於易經數字學原理開發的應用程式，旨在透過分析數字組合的能量特性，幫助使用者了解數字背後的意義，並為使用者推薦最佳的數字組合。
 
-本應用程式支持多種輸入方式，包括姓名、身分證字號、生日、手機號碼等，並提供詳細的八大磁場分析結果。
+本應用程式支持多種輸入方式，包括姓名、身分證字號、生日、手機號碼、車牌等，並提供詳細的八大磁場分析結果。
 
 ## 主要功能
 
 - **數字能量分析**：分析輸入的數字序列的基本能量特質
 - **八大磁場分析**：基於易經數字學分析八大磁場（伏位、生氣、天醫、延年、絕命、禍害、五鬼、六煞）
-- **姓名數字轉換**：將中文姓名轉換為對應的數字能量
-- **幸運數字推薦**：根據分析結果，推薦最適合的數字組合
+- **姓名數字轉換**：將中文姓名依康熙筆劃轉換為對應的數字能量
+- **時段**：身分證與姓名的人生階段、手機號碼每週的磁場，以及伏位延續了哪個磁場
+- **本命解讀**：由身分證字號判斷本命型，列出符合的個性、天賦、創業、工作與感情組合
+- **幸運數字推薦**：排出能化解凶星的組合，並標示每一組還剩下哪些凶星
 - **能量視覺化**：以長條圖呈現各磁場計數與吉/凶能量占比
 - **歷史紀錄**：自動保存每次分析結果，可隨時點選回顧或刪除
 
@@ -54,9 +56,10 @@ py main.py --no-browser       # 不要自動開啟瀏覽器
 | `number_dna/static/` | 網頁的 CSS／JS／圖示 |
 | `number_dna/analysis.py` | 完整的分析流程 |
 | `number_dna/field_analyzer.py` | 輸入 → 數對 → 磁場 |
-| `number_dna/number_analyzer.py` | 磁場計數與進階抵消／增強規則 |
+| `number_dna/number_analyzer.py` | 磁場計數與化解規則 |
+| `number_dna/interpretation.py` | 時段、伏位的延續、本命型與組合 |
 | `number_dna/recommendation_engine.py` | 磁場計數 → 幸運數字 |
-| `number_dna/fields.py` | 八大磁場的數對與解讀文字 |
+| `number_dna/rules.py` | 讀取並檢查 `resources/rules/` 的規則 |
 | `number_dna/models.py` | 資料模型：輸入、分析結果、歷史紀錄 |
 | `number_dna/validators.py` | 輸入與生成條件的檢查 |
 | `number_dna/storage.py` | 設定與歷史紀錄的讀寫、加解密 |
@@ -64,8 +67,21 @@ py main.py --no-browser       # 不要自動開啟瀏覽器
 | `number_dna/config.py`、`config.yml` | 程式設定 |
 | `number_dna/paths.py` | 共用路徑常數 |
 | `number_dna/webutil.py` | 網頁用的小工具 |
-| `resources/` | 筆劃檔 `characters.txt` 與規則說明 |
+| `resources/` | 規則檔 `rules/`、筆劃檔 `characters.txt` 與康熙筆劃修正 `kangxi_strokes.txt` |
 | `tests/` | 測試 |
+
+## 分析規則
+
+規則出自《好命DNA》，各檔案內註明頁碼：
+
+| 檔案 | 內容 | 修改後 |
+|---|---|---|
+| `resources/rules/field_rules.json` | 八大磁場的數對、強度、解讀文字、凶星的化解方式 | 重新啟動即生效 |
+| `resources/rules/profile_rules.json` | 本命組合的解讀，例如 `伏型＋2六` | 重新啟動即生效 |
+| `resources/kangxi_strokes.txt` | 康熙筆劃的修正 | 重新啟動即生效 |
+| `resources/rules/base_rules.json` | 0 與 5、循環、時段等算法的說明 | 只是說明，要改程式 |
+
+規則或筆劃修改後，既有的歷史紀錄不會變動，但網頁會標示它是以修改前的規則分析的，並提供重新分析。
 
 ## 資料儲存
 
