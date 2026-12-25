@@ -13,11 +13,12 @@ import threading
 import unittest
 from collections import Counter
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from number_dna import log_provider, storage
+from number_dna import analyze_app, log_provider
 from number_dna.analyze_app import AnalyzeHandler, QuietHTTPServer
 from number_dna.field_analyzer import (counted_fields, digits_to_items, load_strokes,
                                        name_to_digits, pair_to_field, to_items)
@@ -58,21 +59,13 @@ class Client:
     def post(self, url, json):
         return self.request("POST", url, json)
 
-    def put(self, url, json):
-        return self.request("PUT", url, json)
-
-    def delete(self, url):
-        return self.request("DELETE", url)
-
 
 class AppTestCase(unittest.TestCase):
 
     def setUp(self):
-        # 使用暫存資料夾，不碰使用者真正的歷史紀錄
+        # log 寫到暫存資料夾，也不印到主控台
         self.base = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.base)
-        storage.init_storage(self.base)
-        # log 寫到暫存資料夾，也不印到主控台
         self.log_path = os.path.join(self.base, "test.log")
         provider = LogProvider(self.log_path, console=False)
         provider.set_level("DEBUG")
@@ -297,42 +290,43 @@ class ApiTest(AppTestCase):
                 response = self.analyze(input_type, value)
                 self.assertEqual(response.status_code, 200, response.json)
                 data = response.json
-                self.assertEqual(len(data["recommendations"]), 5)
+                self.assertEqual(len(data["numbers"]), 5)
                 self.assertTrue(all(s["pair"] for s in data["sequence"]))
-                self.assertFalse(data["outdated"])
                 self.assertEqual("profile" in data, input_type == "身分證")
                 self.assertEqual("stages" in data, input_type == "姓名")
-        self.assertEqual(len(self.client.get("/api/histories").json), 6)
 
-    def test_old_rule_history_is_marked(self):
-        """規則修改前的紀錄仍顯示當時的結果，並標示為舊規則。"""
-        history_id = self.analyze("姓名", "陳大明").json["id"]
-        path = os.path.join(self.base, "history", f"{history_id}.json")
-        with open(path, encoding="utf-8") as f:
-            raw = json.load(f)
-        raw.update(raw_analysis="伏位 天醫 天醫", adjusted_counts={"天醫": 3})
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(raw, f)
-        data = self.client.get(f"/api/histories/{history_id}").json
-        self.assertTrue(data["outdated"])
-        self.assertEqual(data["sequence"], [{"field": f} for f in ["伏位", "天醫", "天醫"]])
-        self.assertNotIn("stages", data)
-
-    def test_number_detail(self):
-        data = self.analyze("自定義", "18", digits_length="6").json
+    def test_saved_numbers_are_kept(self):
+        """打開歷史紀錄：重新分析，但沿用當時推薦的幸運數字。"""
+        data = self.analyze("自定義", "18", numbers=["4134", "1313"]).json
         self.assertEqual(data["to_resolve"], {"五鬼": 1})
         self.assertEqual(data["suggested_length"], 4)
-        url = f"/api/histories/{data['id']}/numbers"
-        good = self.client.get(f"{url}/4134").json
+        good, other = data["numbers"]
+        self.assertEqual((good["number"], other["number"]), ("4134", "1313"))
         self.assertEqual([p["field"] for p in good["sequence"]], ["生氣", "天醫", "延年"])
-        self.assertEqual(good["unresolved"], {})
-        self.assertEqual(self.client.get(f"{url}/1313").json["unresolved"], {"五鬼": 1})
-        missing = self.client.get("/api/histories/20200101_000000/numbers/13")
-        self.assertEqual(missing.status_code, 404)
+        self.assertEqual((good["unresolved"], other["unresolved"]), ({}, {"五鬼": 1}))
+        for numbers in ["4134", ["1"], ["<b>"], [12], ["1" * 51], ["13"] * 21, {}]:
+            with self.subTest(numbers):
+                response = self.analyze("自定義", "18", numbers=numbers)
+                self.assertEqual(response.status_code, 400)
 
-    def test_fields(self):
-        fields = self.client.get("/api/fields").json
-        self.assertEqual([f["name"] for f in fields], list(FIELDS))
+    def test_generate_numbers(self):
+        def generate(count):
+            return self.client.post("/api/numbers", json=self.form(digits_length="6", count=count))
+        numbers = generate(8).json
+        self.assertEqual(len({item["number"] for item in numbers}), 8)
+        for item in numbers:
+            self.assertEqual(len(item["number"]), 6)
+            self.assertEqual(set(item), {"number", "sequence", "unresolved"})
+        for count in [0, 21, "5", None]:
+            self.assertEqual(generate(count).status_code, 400, count)
+        response = self.client.post("/api/numbers", json=self.form(value="", count=5))
+        self.assertEqual(response.status_code, 422)
+
+    def test_init(self):
+        data = self.client.get("/api/init").json
+        self.assertEqual([f["name"] for f in data["fields"]], list(FIELDS))
+        self.assertEqual(data["defaults"]["input_values"]["手機號碼"], "")
+        self.assertFalse(data["defaults"]["other_conditions"]["天醫"])
 
     def test_invalid_input(self):
         for form in [
@@ -351,55 +345,31 @@ class ApiTest(AppTestCase):
                 self.assertTrue(response.json["errors"])
         response = self.client.post("/api/analyze", json={"input_type": "x"})
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.client.get("/api/histories").json, [])
 
     def test_fixed_digits(self):
         for position, pattern in [("前", r"A8\d{4}"), ("中", r"\d\dA8\d\d"), ("後", r"\d{4}A8")]:
             data = self.analyze(digits_length="6", fixed_digits_position=position,
                                 fixed_digits_value="A8").json
-            for number in data["recommendations"]:
-                self.assertRegex(number, f"^{pattern}$")
+            for item in data["numbers"]:
+                self.assertRegex(item["number"], f"^{pattern}$")
 
-    def test_history_lifecycle(self):
-        history_id = self.analyze().json["id"]
-        url = f"/api/histories/{history_id}"
-        self.assertEqual(self.client.get(url).json["input"]["input_values"]["手機號碼"], "0912345678")
-        self.assertEqual(len(self.client.post(f"{url}/numbers", json={"count": 8}).json), 8)
-        self.assertEqual(self.client.post(f"{url}/numbers", json={"count": 21}).status_code, 400)
-        with open(os.path.join(self.base, "history", f"{history_id}.json"), encoding="utf-8") as f:
-            self.assertNotIn("0912345678", f.read())
-        self.assertEqual(self.client.delete(url).status_code, 200)
-        self.assertEqual(self.client.get(url).status_code, 404)
-        self.assertEqual(self.client.delete("/api/histories/..%5Ckey").status_code, 404)
-
-    def test_corrupt_history_is_skipped(self):
-        self.analyze()
-        path = os.path.join(self.base, "history", "20200101_000000.json")
-        with open(path, "w") as f:
-            f.write("{")
-        self.assertEqual(len(self.client.get("/api/histories").json), 1)
-        self.assertIn("<number_dna.Storage> [WARNING] [20200101_000000]", self.logged())
-        # 直接開啟損毀的紀錄：回應 500，並記下 traceback
-        self.assertEqual(self.client.get("/api/histories/20200101_000000").status_code, 500)
+    def test_unexpected_error(self):
+        """未預期的例外：回應 500，並記下 traceback。"""
+        with mock.patch.object(analyze_app, "analyze", side_effect=RuntimeError("oops")):
+            self.assertEqual(self.analyze().status_code, 500)
         self.assertIn("<number_dna.WebServer> [CRITICAL] Traceback", self.logged())
-
-    def test_settings(self):
-        form = self.form(digits_length="8", other_conditions={"天醫": True})
-        self.client.put("/api/settings", json=form)
-        data = self.client.get("/api/settings").json
-        self.assertEqual(data["saved"]["digits_length"], "8")
-        self.assertTrue(data["saved"]["other_conditions"]["天醫"])
-        self.assertFalse(data["defaults"]["other_conditions"]["天醫"])
-        self.assertEqual(data["defaults"]["input_values"]["手機號碼"], "")
+        self.assertIn("[RuntimeError] oops", self.logged())
+        self.assertEqual(self.analyze().status_code, 200)
 
     def test_rejects_foreign_host(self):
-        response = self.client.get("/api/histories", headers={"Host": "evil.example"})
+        response = self.client.get("/api/init", headers={"Host": "evil.example"})
         self.assertEqual(response.status_code, 400)
-        response = self.client.get("/api/histories", headers={"Host": "192.168.1.5:8765"})
+        response = self.client.get("/api/init", headers={"Host": "192.168.1.5:8765"})
         self.assertEqual(response.status_code, 200)
 
     def test_static_files(self):
-        for url in ["/", "/static/app.js", "/static/style.css", "/static/icon.svg"]:
+        for url in ["/", "/static/app.js", "/static/store.js", "/static/style.css",
+                    "/static/icon.svg"]:
             self.assertEqual(self.client.get(url).status_code, 200, url)
         for url in ["/static/../app.py", "/static/..%2Fapp.py", "/static/x/app.js",
                     "/data/key.key", "/nope"]:
@@ -413,15 +383,6 @@ class ApiTest(AppTestCase):
         self.assertEqual(post("[]"), 400)
         self.assertEqual(post(json.dumps(self.form()), "text/plain"), 415)
         self.assertEqual(post("x" * (64 * 1024 + 1)), 413)
-        self.assertEqual(self.client.get("/api/histories").json, [])
-
-    def test_concurrent_analyses_are_all_saved(self):
-        threads = [threading.Thread(target=self.analyze) for _ in range(8)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        self.assertEqual(len(self.client.get("/api/histories").json), 8)
 
 
 class LogTest(AppTestCase):
@@ -429,13 +390,12 @@ class LogTest(AppTestCase):
     def test_personal_data_is_not_logged(self):
         for input_type, value in [("姓名", "王大明"), ("身分證", "A123456789"), ("手機號碼", "0912345678")]:
             self.analyze(input_type, value)
-            self.client.put("/api/settings", json=self.form(input_type, value))
             self.assertNotIn(value, self.logged())
         self.assertIn("<number_dna.Analysis> [INFO] 姓名分析完成", self.logged())
 
     def test_requests_are_not_logged(self):
         """等級是 DEBUG 時，log 也不會被逐筆請求洗版。"""
-        self.client.get("/api/histories")
+        self.client.get("/api/init")
         self.client.get("/nope")
         self.assertEqual(self.logged(), "")
 
@@ -443,9 +403,9 @@ class LogTest(AppTestCase):
         provider = LogProvider(self.log_path, console=False)
         self.addCleanup(provider.close)
         provider.set_level("INFO")
-        provider.set_levels({"Storage": "ERROR", "number_dna.WebServer": "DEBUG"})
-        self.addCleanup(provider.set_levels, {"Storage": "NOTSET", "WebServer": "NOTSET"})
-        for name in ("Storage", "WebServer", "Analysis"):
+        provider.set_levels({"FieldAnalyzer": "ERROR", "number_dna.WebServer": "DEBUG"})
+        self.addCleanup(provider.set_levels, {"FieldAnalyzer": "NOTSET", "WebServer": "NOTSET"})
+        for name in ("FieldAnalyzer", "WebServer", "Analysis"):
             get_logger(name).debug("debug")
             get_logger(name).warning("warning")
         logging.getLogger("another").info("info")

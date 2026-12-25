@@ -6,8 +6,8 @@
     py main.py --host 0.0.0.0     # 讓同一個 Wi-Fi 的手機也能連線
     py main.py --no-browser       # 不要自動開啟瀏覽器
 
-程式碼都在 number_dna/ 套件，外層只留進入點與執行期讀寫的 data/、
-resources/、logs/。
+程式碼都在 number_dna/ 套件，外層只留進入點與執行期讀寫的 resources/、
+logs/。
 """
 
 from __future__ import annotations

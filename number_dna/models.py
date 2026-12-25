@@ -1,15 +1,14 @@
 # -*- coding: utf-8 -*-
-"""跨模組共用的資料模型：輸入與生成條件、分析結果、歷史紀錄。
+"""跨模組共用的資料模型：輸入與生成條件、分析結果。
 
-這裡只有資料的定義，不含讀寫檔案（見 storage.py）與檢查規則
-（見 validators.py）。input_values 在記憶體中是明文，存檔時才加密。
+這裡只有資料的定義，檢查規則見 validators.py。伺服器不保存任何資料，
+歷史紀錄與設定存在使用者的瀏覽器（見 static/store.js）。
 """
 
 from __future__ import annotations
 
-from datetime import datetime
 from enum import Enum
-from typing import Dict, List, NamedTuple, Optional, Union
+from typing import Dict, List, NamedTuple, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -100,17 +99,10 @@ class ResultData(BaseModel):
     """一次分析的完整結果。"""
 
     input_data: InputData
-    raw_analysis: Optional[str] = None  # 原始磁場序列（以空白分隔）
+    items: List[FieldItem] = []  # 磁場序列
     counts: Dict[str, int] = {}  # 原始磁場計數（不含虛設的數對）
     adjusted_counts: Dict[str, int] = {}  # 吉凶抵消後的磁場計數
     adjusted_log: List[str] = []  # 套用了哪些化解規則
-    recommendations: List[str] = []  # 推薦的幸運數字
+    numbers: List[str] = []  # 推薦的幸運數字
     field_details: Dict[str, FieldDetail] = {}
     errors: List[str] = []  # 無法分析的原因
-
-
-class HistoryData(BaseModel):
-    """單筆歷史紀錄。id 即檔名（不含副檔名），由儲存時間組成。"""
-    id: str
-    date: datetime
-    result: ResultData

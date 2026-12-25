@@ -1,16 +1,14 @@
 # -*- coding: utf-8 -*-
 """共用路徑常數，其餘模組一律從這裡 import，不要各自重算。
 
-data/（設定、歷史紀錄、金鑰）與 resources/（筆劃檔、規則檔）是執行期
-讀寫／讀取的資料，不是程式邏輯，所以留在 number_dna/ 外層，跟 main.py
-同一層。
+resources/（筆劃檔、規則檔）是執行期讀取的資料，不是程式邏輯，所以留在
+number_dna/ 外層，跟 main.py 同一層。
 """
 import os
 
 _PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(_PKG_DIR)
 
-DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 RESOURCES_DIR = os.path.join(PROJECT_ROOT, "resources")
 STATIC_DIR = os.path.join(_PKG_DIR, "static")
 

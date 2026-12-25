@@ -3,13 +3,11 @@
 
     輸入 → 磁場序列（field_analyzer）→ 計數與化解規則（number_analyzer）
          → 幸運數字（recommendation_engine）＋各磁場的解讀（rules）
-
-時段、本命組合等由序列即可推得的解讀不存檔，顯示時才計算（interpretation）。
 """
 
 from __future__ import annotations
 
-from typing import Dict, List, Mapping
+from typing import Dict, List, Mapping, Optional
 
 from number_dna.field_analyzer import counted_fields, to_items
 from number_dna.log_provider import get_logger
@@ -21,10 +19,11 @@ from number_dna.rules import BAD_FIELDS, FIELDS, GOOD_FIELDS
 _log = get_logger("Analysis")
 
 
-def analyze(input_data: InputData) -> ResultData:
+def analyze(input_data: InputData, numbers: Optional[List[str]] = None) -> ResultData:
     """分析一筆已通過檢查（見 validators.py）的輸入。
 
-    無法分析時，原因寫在結果的 errors。
+    numbers 是歷史紀錄中已推薦過的幸運數字，沒有給就重新產生。無法分析時，
+    原因寫在結果的 errors。
     """
     result = ResultData(input_data=input_data)
     items = to_items(input_data.input_type, input_data.input_value)
@@ -36,10 +35,11 @@ def analyze(input_data: InputData) -> ResultData:
         _log.warning(f"無法分析{input_data.input_type.value}：{result.errors[0]}")
         return result
 
-    result.raw_analysis = " ".join(item.field for item in items)
+    result.items = items
     result.counts, result.adjusted_counts, result.adjusted_log = adjust_counts(
         counted_fields(items))
-    result.recommendations = generate_numbers(result.adjusted_counts, input_data)
+    result.numbers = (generate_numbers(result.adjusted_counts, input_data)
+                      if numbers is None else numbers)
     result.field_details = _field_details(result.adjusted_counts)
     _log.info(f"{input_data.input_type.value}分析完成，共 {len(items)} 個磁場")
     return result

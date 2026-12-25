@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import List, Union
+from typing import Any, List, Union
 
 from number_dna.models import FixDigitsPosition, InputData, InputType
 
-# 幸運數字的位數上限
+# 幸運數字的位數與組數上限
 MAX_DIGITS_LENGTH = 50
+MAX_NUMBER_COUNT = 20
 
 # 身分證字母對應的代碼
 _ID_LETTERS = {
@@ -73,6 +74,13 @@ def is_valid_digit_length(s: Union[int, str]) -> bool:
 def is_valid_fixed_num(s: str) -> bool:
     """檢查固定英數字是否為至少 1 位的英數字"""
     return s.isascii() and s.isalnum()
+
+
+def is_valid_numbers(value: Any) -> bool:
+    """檢查是否為推薦過的幸運數字清單（來自瀏覽器的歷史紀錄或匯入檔）"""
+    return (isinstance(value, list) and len(value) <= MAX_NUMBER_COUNT
+            and all(isinstance(s, str) and is_valid_custom(s)
+                    and 1 < len(s) <= MAX_DIGITS_LENGTH for s in value))
 
 
 def validate_all(input_data: InputData) -> List[str]:

@@ -11,7 +11,7 @@ note: ""
 # levels : 有自己等級的部分，名稱同 log 中 <> 內的名稱（前面的 number_dna. 可省略），
 #          沒列出的依 level，例如
 #            levels:
-#              Storage: "warning"     # 不記錄每一次存檔與刪除
+#              Analysis: "warning"    # 不記錄每一次分析
 log:
   url: "logs"
   level: "debug"

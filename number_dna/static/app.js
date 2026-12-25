@@ -8,7 +8,7 @@ const TYPES = {
   "車牌": { label: "車牌號碼", hint: "例如 ABC-1234，英文字母會換成 1–26" },
   "自定義": { label: "英數字組合", hint: "例如帳號、英文名字，英文字母會換成 1–26" },
 };
-let FIELDS = []; // 八大磁場，啟動時由 /api/fields 取得
+let FIELDS = []; // 八大磁場，啟動時由 /api/init 取得
 const kind = (name) => {
   const field = FIELDS.find((f) => f.name === name);
   return field ? (field.good ? "good" : "bad") : "none";
@@ -56,6 +56,21 @@ const guard = (action) => async (event) => {
   event?.preventDefault?.();
   try { await action(event); } catch (error) { toast(error.message); }
 };
+
+// 記下目前用的是手指還是滑鼠，觸控時不套用游標移入的樣式
+document.addEventListener("pointerover", (event) =>
+  document.documentElement.classList.toggle("touch", event.pointerType === "touch"));
+
+// 觸控時各瀏覽器的 :active 行為不一（iOS Safari 預設不套用），所以自行標記按下的元件
+document.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "mouse") return;
+  event.target.closest("button, summary, .chips label")?.classList.add("pressed");
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  document.addEventListener(type, () => {
+    for (const node of document.querySelectorAll(".pressed")) node.classList.remove("pressed");
+  });
+}
 
 // ===== 表單 =====
 let values = {};
@@ -147,25 +162,36 @@ $("form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("submit").disabled = true;
   try {
-    const result = await api("POST", "/api/analyze", readForm());
+    const form = readForm();
+    // 只留這次分析的輸入，其他類型填過的內容不存進紀錄
+    const input = { ...form, input_values: { [currentType]: values[currentType] } };
+    const result = await api("POST", "/api/analyze", input);
+    const record = makeRecord(input, result.numbers.map((n) => n.number));
     showErrors("");
-    showResult(result, true);
-    await loadHistory();
+    showResult(record, result, true);
+    addRecords([record]); // 存不進去時仍看得到結果，原因顯示在表單
+    showHistory();
   } catch (error) {
     showErrors(error.message);
   } finally {
     $("submit").disabled = false;
   }
 });
-$("save").addEventListener("click", guard(async () => {
-  await api("PUT", "/api/settings", readForm());
-  toast("設定已儲存");
+$("save").addEventListener("click", guard(() => {
+  saveSettings(readForm());
+  toast("設定已儲存在這個瀏覽器");
 }));
-$("load").addEventListener("click", guard(async () => {
-  fillForm((await api("GET", "/api/settings")).saved);
+$("load").addEventListener("click", guard(() => {
+  const saved = loadSettings();
+  if (!saved) throw new Error("這個瀏覽器還沒有儲存過設定");
+  fillForm({ ...defaults, ...saved });
   toast("已載入上次儲存的設定");
 }));
-$("reset").addEventListener("click", () => { if (defaults) fillForm(defaults); });
+$("reset").addEventListener("click", () => {
+  if (!defaults) return;
+  fillForm(defaults);
+  toast("已清空輸入並恢復預設條件");
+});
 
 // ===== 歷史紀錄 =====
 let currentId = null;
@@ -176,26 +202,60 @@ function markCurrent() {
     else button.removeAttribute("aria-current");
   }
 }
-async function loadHistory() {
-  const items = await api("GET", "/api/histories");
-  $("history").replaceChildren(...items.map((item) => {
+const formatDate = (iso) => new Date(iso).toLocaleString("zh-TW", {
+  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function showHistory() {
+  const records = listRecords();
+  $("history").replaceChildren(...records.map((record) => {
+    const type = record.input.input_type;
+    const value = record.input.input_values[type];
     const open = el("button", { type: "button", className: "open" },
-      `${item.type}　${item.value}`, el("small", {}, item.date));
-    open.dataset.id = item.id;
+      `${type}　${value}`, el("small", {}, formatDate(record.date)));
+    open.dataset.id = record.id;
     open.addEventListener("click", guard(async () =>
-      showResult(await api("GET", `/api/histories/${item.id}`), true)));
-    const remove = el("button", { type: "button", className: "del", "aria-label": `刪除 ${item.type} ${item.value}` }, "刪除");
-    remove.addEventListener("click", guard(async () => {
-      if (!confirm(`確定刪除這筆紀錄？\n${item.type} ${item.value}`)) return;
-      await api("DELETE", `/api/histories/${item.id}`);
-      if (currentId === item.id) showWelcome();
-      await loadHistory();
+      showResult(record, await api("POST", "/api/analyze", { ...record.input, numbers: record.numbers }), true)));
+    const remove = el("button", { type: "button", className: "del", "aria-label": `刪除 ${type} ${value}` }, "刪除");
+    remove.addEventListener("click", guard(() => {
+      if (!confirm(`確定刪除這筆紀錄？\n${type} ${value}`)) return;
+      deleteRecord(record.id);
+      if (currentId === record.id) showWelcome();
+      showHistory();
+      toast("已刪除這筆紀錄");
     }));
     return el("li", {}, open, remove);
   }));
-  if (!items.length) $("history").append(el("li", { className: "empty" }, "分析結果會自動保存在這裡"));
+  if (!records.length) $("history").append(el("li", { className: "empty" }, "分析結果會自動保存在這裡"));
+  $("export").disabled = !records.length;
   markCurrent();
 }
+// 其他分頁新增或刪除紀錄時同步
+window.addEventListener("storage", showHistory);
+
+$("export").addEventListener("click", () => {
+  const url = URL.createObjectURL(new Blob([exportText()], { type: "application/json" }));
+  const now = new Date();
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("");
+  const link = el("a", { href: url, download: `number_dna_${day}.json` });
+  document.body.append(link); // 有些瀏覽器只認得頁面上的連結
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast(`已產生匯出檔，共 ${listRecords().length} 筆紀錄`);
+});
+$("import").addEventListener("click", () => $("import-file").click());
+$("import-file").addEventListener("change", guard(async () => {
+  const [file] = $("import-file").files;
+  if (!file) return;
+  const text = await file.text();
+  $("import-file").value = ""; // 才能再選同一個檔案
+  const count = importText(text, defaults);
+  showHistory();
+  toast([`已匯入 ${count.added} 筆`,
+    count.duplicated ? `略過重複的 ${count.duplicated} 筆` : "",
+    count.invalid ? `略過格式不符的 ${count.invalid} 筆` : ""].filter(Boolean).join("，"));
+}));
 
 // ===== 結果 =====
 const tag = (name) => el("span", { className: `tag ${kind(name)}` }, { good: "吉星", bad: "凶星", none: "其他" }[kind(name)]);
@@ -220,7 +280,7 @@ function strand(sequence, label) {
       return el("li", {},
         item.time || item.label ? el("small", {}, [item.label, item.time].filter(Boolean).join(" ")) : null,
         el("div", { className: `${kind(item.field)} level${item.strength || 4}${item.mark ? " marked" : ""}` },
-          item.pair ? el("b", {}, item.pair) : null, item.field, note ? el("small", {}, note) : null));
+          el("b", {}, item.pair), item.field, note ? el("small", {}, note) : null));
     })));
 }
 
@@ -228,18 +288,11 @@ function strand(sequence, label) {
 function strandNote(type, sequence) {
   return [
     `${type}的磁場序列，吉星在上、凶星在下`,
-    sequence.some((s) => s.strength) ? "，色塊越高強度越強。" : "。",
+    "，色塊越高強度越強。",
     sequence.some((s) => s.mark === "虛設") ? "「虛設」只用來對齊年齡，不計次數。" : "",
     sequence.some((s) => s.mark === "循環") ? "「循環」是末碼接回首碼。" : "",
     type === "手機號碼" ? "從啟用日起每組走一週，走完再循環。" : "",
   ].join("");
-}
-
-function outdatedNote(result) {
-  const button = el("button", { type: "button", className: "btn" }, "重新分析");
-  button.addEventListener("click", () => { fillForm(result.input); $("form").requestSubmit(); });
-  return el("div", { className: "outdated" },
-    el("p", {}, "這筆紀錄是用修改前的規則分析的，重新分析會以目前的規則另存一筆。"), button);
 }
 
 function profileSection({ types, count, themes }) {
@@ -289,13 +342,26 @@ function countsTable(before, after) {
 }
 
 async function copy(text) {
-  await navigator.clipboard.writeText(text);
+  if (navigator.clipboard) {
+    await navigator.clipboard.writeText(text);
+  } else {
+    // 從手機以 HTTP 連線時，瀏覽器不提供 navigator.clipboard，改用舊的方式
+    const previous = document.activeElement;
+    const area = el("textarea", { value: text, readOnly: true, className: "copy-source" });
+    document.body.append(area);
+    area.select();
+    area.setSelectionRange(0, text.length); // iOS 的 select() 不會選取
+    const copied = document.execCommand("copy");
+    area.remove();
+    previous?.focus({ preventScroll: true });
+    if (!copied) throw new Error("瀏覽器不允許複製，請長按數字自行選取");
+  }
   toast(`已複製 ${text}`);
 }
 
 const listCounts = (counts) => Object.entries(counts).map(([name, n]) => `${name} ×${n}`).join("、");
 
-function luckyNote({ adjusted_counts: counts, to_resolve: toResolve, suggested_length: length, input }) {
+function luckyNote(input, { adjusted_counts: counts, to_resolve: toResolve, suggested_length: length }) {
   const ignored = Object.fromEntries(Object.entries(counts)
     .filter(([name]) => kind(name) === "bad" && !(name in toResolve)));
   const needed = Object.keys(toResolve).length > 0;
@@ -314,29 +380,30 @@ function outcome({ sequence, unresolved }, toResolve) {
   return had ? "凶星全部化解" : "全部都是吉星";
 }
 
-function luckySection(result) {
+function luckySection(input, result) {
   const list = el("ul", { className: "numbers" });
-  const render = async (numbers) => {
-    const parts = await Promise.all(numbers.map((n) =>
-      api("GET", `/api/histories/${result.id}/numbers/${encodeURIComponent(n)}`)));
-    list.replaceChildren(...numbers.map((number, i) => {
-      const button = el("button", { type: "button", className: "btn", "aria-label": `複製 ${number}` }, "複製");
-      button.addEventListener("click", guard(() => copy(number)));
-      return el("li", {}, el("b", {}, number),
-        el("p", {}, parts[i].sequence.map((p) => `${p.pair} ${p.field}`).join("、"),
-          el("small", {}, outcome(parts[i], result.to_resolve))), button);
+  const render = (numbers) => {
+    list.replaceChildren(...numbers.map((item) => {
+      const button = el("button", { type: "button", className: "btn", "aria-label": `複製 ${item.number}` }, "複製");
+      button.addEventListener("click", guard(() => copy(item.number)));
+      return el("li", {}, el("b", {}, item.number),
+        el("p", {}, item.sequence.map((p) => `${p.pair} ${p.field}`).join("、"),
+          el("small", {}, outcome(item, result.to_resolve))), button);
     }));
     if (!numbers.length) list.append(el("li", {}, "沒有可用的幸運數字推薦"));
   };
   const count = el("input", { id: "count", type: "number", min: "1", max: "20", value: "5", required: true });
   const form = el("form", {}, el("label", { htmlFor: "count" }, "組數"), count,
     el("button", { className: "btn" }, "重新產生"));
-  form.addEventListener("submit", guard(async () =>
-    render(await api("POST", `/api/histories/${result.id}/numbers`, { count: Number(count.value) }))));
-  guard(() => render(result.recommendations))();
+  form.addEventListener("submit", guard(async () => {
+    const numbers = await api("POST", "/api/numbers", { ...input, count: Number(count.value) });
+    render(numbers);
+    if (numbers.length) toast(`已重新產生 ${numbers.length} 組幸運數字`);
+  }));
+  render(result.numbers);
   return el("section", {},
     el("div", { className: "head" }, el("h3", {}, "推薦幸運數字"), form),
-    el("p", { className: "note" }, luckyNote(result)), list);
+    el("p", { className: "note" }, luckyNote(input, result)), list);
 }
 
 function detailsSection(details) {
@@ -350,13 +417,12 @@ function detailsSection(details) {
         row("財務", d.financial_strategy), row("關係", d.relationship_advice))))));
 }
 
-function showResult(result, focus) {
-  currentId = result.id;
+function showResult({ id, input }, result, focus) {
+  currentId = id;
   markCurrent();
-  const type = result.input.input_type;
+  const type = input.input_type;
   $("main").replaceChildren(
-    el("h2", {}, result.input.input_values[type] || type),
-    result.outdated ? outdatedNote(result) : "",
+    el("h2", {}, input.input_values[type]),
     el("p", { className: "note" }, strandNote(type, result.sequence)),
     strand(result.sequence, "磁場序列"),
     result.stages ? el("section", {}, el("h3", {}, "人生階段"),
@@ -364,7 +430,7 @@ function showResult(result, focus) {
       strand(result.stages, "人生階段")) : "",
     el("section", {}, el("h3", {}, "吉凶能量占比"),
       el("p", { className: "note" }, "依化解規則抵消後的結果"), balance(result.adjusted_counts)),
-    luckySection(result),
+    luckySection(input, result),
     result.profile ? profileSection(result.profile) : "",
     el("section", {}, el("h3", {}, "各磁場次數"),
       countsTable(result.counts, result.adjusted_counts),
@@ -379,10 +445,8 @@ function showResult(result, focus) {
 
 // ===== 啟動 =====
 guard(async () => {
-  FIELDS = await api("GET", "/api/fields");
+  ({ fields: FIELDS, defaults } = await api("GET", "/api/init"));
   showWelcome();
-  const settings = await api("GET", "/api/settings");
-  defaults = settings.defaults;
-  fillForm(settings.saved);
-  await loadHistory();
+  fillForm({ ...defaults, ...loadSettings() });
+  showHistory();
 })();

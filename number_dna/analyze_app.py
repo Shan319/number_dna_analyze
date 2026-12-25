@@ -7,11 +7,11 @@
     py number_dna/analyze_app.py        # 只啟動網頁服務
 
 頁面只有一頁，外殼由 page_html() 產生，內容由 static/app.js 呼叫 API 後
-繪製。這裡只負責 HTTP 與資料模型之間的轉換，分析見 analysis.py、存檔見
-storage.py。
+繪製。這裡只負責 HTTP 與資料模型之間的轉換，分析見 analysis.py。
 
-會處理姓名、身分證等個資且沒有登入功能，所以預設只監聽本機；要讓手機連線
-需明確指定 --host 0.0.0.0。
+伺服器只做計算，不保存任何輸入：歷史紀錄與設定存在各自的瀏覽器
+（static/store.js）。連線沒有加密，輸入又含有姓名、身分證等個資，所以預設
+只監聽本機；要讓手機連線需明確指定 --host 0.0.0.0。
 """
 
 from __future__ import annotations
@@ -19,11 +19,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, Mapping, Tuple
 from urllib.parse import unquote, urlsplit
 
 from pydantic import ValidationError
@@ -33,26 +32,23 @@ from pydantic import ValidationError
 if __name__ == "__main__":
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from number_dna import storage
 from number_dna.analysis import analyze, fields_to_resolve, fixed_digits, generate_numbers
 from number_dna.config import get_main_config
-from number_dna.field_analyzer import counted_fields, load_strokes, to_items
+from number_dna.field_analyzer import load_strokes, to_items
 from number_dna.interpretation import (continued_fields, dominant_fields, match_themes,
                                        name_stages, time_label)
 from number_dna.log_provider import get_exception_message, get_logger, init_log
 from number_dna.models import InputData, InputType, ResultData
-from number_dna.number_analyzer import adjust_counts
 from number_dna.paths import STATIC_DIR
 from number_dna.recommendation_engine import suggested_length, unresolved
 from number_dna.rules import BAD_FIELDS, FIELDS, pair_strength
-from number_dna.validators import validate_all
+from number_dna.validators import MAX_NUMBER_COUNT, is_valid_numbers, validate_all
 from number_dna.webutil import is_direct_host, lan_ip, static_asset_version
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_BODY_SIZE = 64 * 1024
 MAX_DISCARD_SIZE = 1024 * 1024  # 過大的內文最多讀掉多少，再多就直接中斷
-MAX_NUMBER_COUNT = 20
 
 # 不用 mimetypes：它在 Windows 讀登錄檔，.js 可能被改成 text/plain
 _STATIC_TYPES = {
@@ -134,11 +130,24 @@ def page_html() -> bytes:
   <section id="history-section">
     <h2>歷史紀錄</h2>
     <ul id="history"></ul>
+    <div class="tools">
+      <button type="button" id="export">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M5 6.5H3v7h10v-7h-2M8 10V2M5 4.5l3-3 3 3"/></svg>匯出
+      </button>
+      <button type="button" id="import">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M5 6.5H3v7h10v-7h-2M8 1.5v8M5 7l3 3 3-3"/></svg>匯入
+      </button>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint">只存在這個瀏覽器，清除瀏覽資料會一併刪除，請定期匯出。匯出檔沒有加密，請妥善保管。</p>
   </section>
 </aside>
 
 <main id="main" tabindex="-1"></main>
 <div id="toast" role="status"></div>
+<script src="{_static_url("store.js")}"></script>
 <script src="{_static_url("app.js")}"></script>
 </body>
 </html>
@@ -148,59 +157,48 @@ def page_html() -> bytes:
 # ---------- 資料轉換 ----------
 
 
-def fields_json() -> List[Dict[str, Any]]:
-    return [{"name": name, "good": rule.good, "keywords": rule.keywords, "pairs": rule.strength}
-            for name, rule in FIELDS.items()]
-
-
-def result_json(history_id: str, result: ResultData) -> Dict[str, Any]:
-    """前端顯示一筆分析結果所需的資料。
-
-    數對、時段與本命組合沒有存檔，由輸入重新推算；若與存檔的磁場序列不符
-    （規則或筆劃修改前的紀錄），則只給存檔的磁場名稱。
-    """
-    input_type, value = result.input_data.input_type, result.input_data.input_value
-    data = result.model_dump(mode="json", exclude={"input_data"})
-    data["id"] = history_id
-    data["input"] = result.input_data.model_dump(mode="json")
-
-    items = to_items(input_type, value)
-    counts, adjusted, _ = adjust_counts(counted_fields(items))
-    saved_fields = (result.raw_analysis or "").split()
-    is_same = [item.field for item in items] == saved_fields
-    data["outdated"] = not is_same or adjusted != result.adjusted_counts
-    if is_same:
-        data["sequence"] = [{
-            "pair": item.pair,
-            "field": item.field,
-            "strength": pair_strength(item.pair),
-            "time": time_label(input_type, item),
-            "mark": item.mark.value,
-            "continues": continued,
-        } for item, continued in zip(items, continued_fields(items))]
-    else:
-        data["sequence"] = [{"field": field} for field in saved_fields]
-
-    if is_same and input_type == InputType.NAME:
-        data["stages"] = name_stages(value)
-    if is_same and input_type == InputType.ID:
-        data["profile"] = {"types": dominant_fields(counts), "count": max(counts.values()),
-                           "themes": match_themes(value, items, counts)}
-
-    carried = fields_to_resolve(result.adjusted_counts, result.input_data)
-    data["to_resolve"] = {name: carried[name] for name in BAD_FIELDS if name in carried}
-    data["suggested_length"] = suggested_length(carried, fixed_digits(result.input_data))
-    return data
-
-
-def number_json(number: str, result: ResultData) -> Dict[str, Any]:
-    """一組幸運數字的磁場，以及使用後還沒有化解的凶星。"""
+def init_json() -> Dict[str, Any]:
+    """網頁啟動時需要的資料：八大磁場與表單的預設值。"""
     return {
+        "fields": [{"name": name, "good": rule.good, "keywords": rule.keywords,
+                    "pairs": rule.strength} for name, rule in FIELDS.items()],
+        "defaults": InputData().model_dump(mode="json"),
+    }
+
+
+def number_json(number: str, carried: Mapping[str, int]) -> Dict[str, Any]:
+    """一組幸運數字的磁場，以及用來化解 carried 後還剩下的凶星。"""
+    return {
+        "number": number,
         "sequence": [{"pair": item.pair, "field": item.field}
                      for item in to_items(InputType.CUSTOM, number)],
-        "unresolved": unresolved(number, fields_to_resolve(result.adjusted_counts,
-                                                           result.input_data)),
+        "unresolved": unresolved(number, carried),
     }
+
+
+def result_json(result: ResultData) -> Dict[str, Any]:
+    """前端顯示一筆分析結果所需的資料。"""
+    input_data, items, counts = result.input_data, result.items, result.counts
+    input_type, value = input_data.input_type, input_data.input_value
+    carried = fields_to_resolve(result.adjusted_counts, input_data)
+    data = result.model_dump(mode="json", exclude={"input_data", "items", "errors"})
+    data["sequence"] = [{
+        "pair": item.pair,
+        "field": item.field,
+        "strength": pair_strength(item.pair),
+        "time": time_label(input_type, item),
+        "mark": item.mark.value,
+        "continues": continued,
+    } for item, continued in zip(items, continued_fields(items))]
+    if input_type == InputType.NAME:
+        data["stages"] = name_stages(value)
+    if input_type == InputType.ID:
+        data["profile"] = {"types": dominant_fields(counts), "count": max(counts.values()),
+                           "themes": match_themes(value, items, counts)}
+    data["to_resolve"] = {name: carried[name] for name in BAD_FIELDS if name in carried}
+    data["suggested_length"] = suggested_length(carried, fixed_digits(input_data))
+    data["numbers"] = [number_json(number, carried) for number in result.numbers]
+    return data
 
 
 # ---------- Handler ----------
@@ -270,12 +268,6 @@ class AnalyzeHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         self._handle(self._post)
 
-    def do_PUT(self) -> None:  # noqa: N802
-        self._handle(self._put)
-
-    def do_DELETE(self) -> None:  # noqa: N802
-        self._handle(self._delete)
-
     def _handle(self, route: Callable[[str], None]) -> None:
         """檢查來源後交給 route，並將各種錯誤轉成 {"errors": [...]}。"""
         try:
@@ -297,49 +289,22 @@ class AnalyzeHandler(BaseHTTPRequestHandler):
             self._send_json({"errors": ["伺服器發生錯誤，詳情請見 log"]}, 500)
 
     def _get(self, path: str) -> None:
-        number = re.fullmatch(r"/api/histories/(\w+)/numbers/([0-9A-Za-z]+)", path)
-        history = re.fullmatch(r"/api/histories/(\w+)", path)
         if path == "/":
             self._send_bytes(page_html(), "text/html; charset=utf-8")
         elif path.startswith("/static/"):
             self._serve_static(path)
-        elif path == "/api/settings":
-            self._send_json({
-                "saved": storage.load_settings().model_dump(mode="json"),
-                "defaults": InputData().model_dump(mode="json"),
-            })
-        elif path == "/api/fields":
-            self._send_json(fields_json())
-        elif number:
-            self._send_json(number_json(number[2], self._load_history(number[1])))
-        elif path == "/api/histories":
-            self._serve_histories()
-        elif history:
-            self._send_json(result_json(history[1], self._load_history(history[1])))
+        elif path == "/api/init":
+            self._send_json(init_json())
         else:
             raise RequestError(404, "找不到這個網址")
 
     def _post(self, path: str) -> None:
-        numbers = re.fullmatch(r"/api/histories/(\w+)/numbers", path)
         if path == "/api/analyze":
             self._analyze()
-        elif numbers:
-            self._generate_numbers(numbers[1])
+        elif path == "/api/numbers":
+            self._generate_numbers()
         else:
             raise RequestError(404, "找不到這個網址")
-
-    def _put(self, path: str) -> None:
-        if path != "/api/settings":
-            raise RequestError(404, "找不到這個網址")
-        storage.save_settings(InputData.model_validate(self._read_json()))
-        self._send_json({"ok": True})
-
-    def _delete(self, path: str) -> None:
-        self.close_connection = True  # 沒有讀取內文，不沿用連線
-        history = re.fullmatch(r"/api/histories/(\w+)", path)
-        if not history or not storage.delete_history(history[1]):
-            raise RequestError(404, "找不到這筆資料")
-        self._send_json({"ok": True})
 
     # ---- 各功能 ----
 
@@ -353,36 +318,37 @@ class AnalyzeHandler(BaseHTTPRequestHandler):
         with open(full, "rb") as f:
             self._send_bytes(f.read(), ctype, cache="public, max-age=31536000")
 
-    def _load_history(self, history_id: str) -> ResultData:
-        result = storage.load_history(history_id)
-        if result is None:
-            raise RequestError(404, "找不到這筆資料")
-        return result
-
-    def _serve_histories(self) -> None:
-        self._send_json([{
-            "id": history.id,
-            "date": history.date.strftime("%Y/%m/%d %H:%M"),
-            "type": history.result.input_data.input_type.value,
-            "value": history.result.input_data.input_value,
-        } for history in storage.list_histories()])
-
-    def _analyze(self) -> None:
-        input_data = InputData.model_validate(self._read_json())
+    def _read_input(self) -> Tuple[InputData, Dict[str, Any]]:
+        """讀取並檢查輸入，另外回傳完整的內文供取用其他欄位。"""
+        data = self._read_json()
+        input_data = InputData.model_validate(data)
         errors = validate_all(input_data)
         if errors:
             raise RequestError(422, *errors)
-        result = analyze(input_data)
+        return input_data, data
+
+    def _analyze(self) -> None:
+        """分析一筆輸入；打開歷史紀錄時會附上當時推薦的 numbers。"""
+        input_data, data = self._read_input()
+        numbers = data.get("numbers")
+        if numbers is not None and not is_valid_numbers(numbers):
+            raise RequestError(400, "紀錄中的幸運數字格式不正確")
+        result = analyze(input_data, numbers)
         if result.errors:
             raise RequestError(422, *result.errors)
-        self._send_json(result_json(storage.save_history(result), result))
+        self._send_json(result_json(result))
 
-    def _generate_numbers(self, history_id: str) -> None:
-        count = self._read_json().get("count")
+    def _generate_numbers(self) -> None:
+        input_data, data = self._read_input()
+        count = data.get("count")
         if not isinstance(count, int) or not 1 <= count <= MAX_NUMBER_COUNT:
             raise RequestError(400, f"組數必須是 1 到 {MAX_NUMBER_COUNT} 的整數")
-        result = self._load_history(history_id)
-        self._send_json(generate_numbers(result.adjusted_counts, result.input_data, count))
+        result = analyze(input_data, [])
+        if result.errors:
+            raise RequestError(422, *result.errors)
+        carried = fields_to_resolve(result.adjusted_counts, input_data)
+        self._send_json([number_json(number, carried) for number in generate_numbers(
+            result.adjusted_counts, input_data, count)])
 
     def log_message(self, fmt: str, *args: object) -> None:
         pass  # 保持 log 乾淨，不記錄每個請求與連線逾時
@@ -404,7 +370,6 @@ class QuietHTTPServer(ThreadingHTTPServer):
 def run_server(host: str = DEFAULT_HOST,
                port: int = DEFAULT_PORT,
                open_browser: bool = False) -> None:
-    storage.init_storage()
     load_strokes()  # 先載入，缺少筆劃檔時直接停在啟動階段
     try:
         server = QuietHTTPServer((host, port), AnalyzeHandler)
@@ -417,7 +382,7 @@ def run_server(host: str = DEFAULT_HOST,
     lan = lan_ip()
     if host == "0.0.0.0" and lan:
         _log.info(f"手機開啟：http://{lan}:{port}（需與電腦連同一個區網）")
-        _log.warning("同一個區網的人都能開啟網頁並看到歷史紀錄中的個資")
+        _log.warning("連線沒有加密，輸入的個資可能被同一個網路的人看到，請只在信任的網路使用")
     if open_browser:
         webbrowser.open(url)
     try:

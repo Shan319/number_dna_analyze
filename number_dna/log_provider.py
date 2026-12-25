@@ -2,10 +2,10 @@
 """程式的 log，做法同 JHT_GlueDispensing/backend/aoi 的 LogProvider。
 
 handler 都掛在 root logger 上：整個程式（number_dna）與底下各部分
-（例如 number_dna.Storage）的 logger 寫到同一個檔案與主控台，每行都帶有
+（例如 number_dna.Analysis）的 logger 寫到同一個檔案與主控台，每行都帶有
 logger 的名稱，看得出是哪個部分記的。各模組這樣取得自己的 logger：
 
-    _log = get_logger("Storage")
+    _log = get_logger("Analysis")
 """
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ def make_console_handler() -> logging.Handler:
 def get_logger(name: Optional[str] = None) -> logging.Logger:
     """不給名稱時是整個程式的 logger，否則是其下該部分的 logger。
 
-    名稱可省略前面的服務名：Storage 與 number_dna.Storage 是同一個。
+    名稱可省略前面的服務名：Analysis 與 number_dna.Analysis 是同一個。
     """
     service = get_main_config().service_name
     if name is None or name == service or name.startswith(f"{service}."):

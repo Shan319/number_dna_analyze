@@ -33,7 +33,8 @@ fieldset { border: 0; padding: 0; margin: 0 0 20px; }
 legend { padding: 0; margin-bottom: 8px; font-weight: 700; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips label { position: relative; }
-.chips input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+/* z-index：按下時文字會變形而疊到上層，不能擋住點擊 */
+.chips input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .chips span { display: block; background: var(--bg); padding: 7px 13px; border: 1px solid var(--line); border-radius: 6px; }
 .chips input:checked + span { background: var(--theme); border-color: var(--theme); color: var(--on-theme); font-weight: 700; }
 .chips input:focus-visible + span { outline: 2px solid var(--theme); outline-offset: 2px; }
@@ -44,28 +45,27 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 700; }
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 18px;
 }
 details { margin-bottom: 20px; }
-summary { cursor: pointer; padding: 8px 0; }
+summary { cursor: pointer; padding: 8px 0; border-radius: 6px; }
 details[open] summary { margin-bottom: 8px; }
 .primary {
   width: 100%; height: 50px; border: 0; border-radius: 6px;
   background: var(--theme); color: var(--on-theme); font-size: 18px; font-weight: 700;
 }
-.primary:hover { background: color-mix(in srgb, var(--theme) 86%, var(--ink)); }
 .primary:disabled { opacity: .6; cursor: wait; }
 .tools { display: flex; gap: 4px; margin: 8px 0 28px; }
 .tools button { flex: 1; min-height: 44px; border: 0; background: none; font-size: 14px; color: var(--muted); border-radius: 6px; }
-.tools button:hover { color: var(--ink); background: var(--line); }
 #errors { border: 1px solid var(--theme); background: var(--theme-soft); padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; font-size: 15px; }
+#history-section .tools { margin-bottom: 4px; }
+.tools svg { width: 16px; height: 16px; margin-right: 6px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.tools button:disabled { opacity: .5; cursor: default; }
 #history { max-height: 340px; overflow-y: auto; border-top: 1px solid var(--line); }
 #history li { display: flex; border-bottom: 1px solid var(--line); }
 #history li.empty { padding: 12px 0; color: var(--muted); font-size: 14px; }
 #history button { background: none; border: 0; }
 #history .open { flex: 1; text-align: start; padding: 8px; overflow-wrap: anywhere; }
 #history .open small { display: block; font-size: 13px; color: var(--muted); }
-#history .open:hover { background: var(--line); }
 #history [aria-current] { background: var(--theme-soft); }
 #history .del { width: 56px; font-size: 14px; color: var(--muted); }
-#history .del:hover { color: var(--ink); background: var(--line); }
 
 /* 右側：結果 */
 main { padding: 32px clamp(16px, 4vw, 56px) 64px; max-width: 1180px; outline: 0; }
@@ -91,10 +91,6 @@ main section { margin-top: 44px; }
 .strand .bad { grid-row: 3; background: var(--soft); border-top: 4px solid var(--gray); border-radius: 0 0 6px 6px; }
 .strand .none { grid-row: 2; align-self: end; background: var(--soft); border-bottom: 4px solid var(--muted); }
 .strand .marked { background: none; outline: 1px dashed var(--line); outline-offset: -1px; }
-
-/* 舊規則的紀錄 */
-.outdated { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0; padding: 10px 14px; background: var(--soft); border-radius: 6px; font-size: 15px; }
-.outdated p { flex: 1 1 260px; }
 
 /* 本命組合 */
 .themes { columns: 330px 2; column-gap: 36px; margin-top: 16px; }
@@ -124,7 +120,6 @@ td.num { width: 5em; font-variant-numeric: tabular-nums; }
 .head form { display: flex; align-items: center; gap: 8px; }
 .head input { width: 72px; height: 44px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 .btn { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
-.btn:hover { background: var(--soft); }
 .numbers { margin-top: 14px; border-top: 1px solid var(--line); }
 .numbers li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .numbers b { font-size: 28px; line-height: 1.2; letter-spacing: .06em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; min-width: 6em; }
@@ -139,6 +134,27 @@ td.num { width: 5em; font-variant-numeric: tabular-nums; }
 .fields dl { margin-top: 6px; display: grid; grid-template-columns: 3em 1fr; gap: 4px 8px; font-size: 15px; }
 .fields dt { color: var(--muted); }
 .pairs { font-variant-numeric: tabular-nums; }
+
+/* 所有可以按的元件共用：按下立刻變深並微縮，放開後才漸漸恢復，輕點一下也看得到 */
+button, summary, .chips span { transition: transform .2s, box-shadow .2s; }
+button:is(:active, .pressed):not(:disabled), summary:is(:active, .pressed),
+.chips input:active + span, .chips .pressed span {
+  box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--ink) 18%, transparent);
+  transform: scale(.97); transition-duration: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  button, summary, .chips span { transform: none !important; }
+}
+/* 游標移入。手指點過後 :hover 不會消失，看起來像一直按著，所以觸控時（app.js 會加上
+   .touch）不套用；不用 @media (hover)，有觸控螢幕的電腦會被當成沒有滑鼠 */
+:root:not(.touch) {
+  & .primary:hover, & .chips input:checked:hover + span { background: color-mix(in srgb, var(--theme) 86%, var(--ink)); }
+  & .tools button:enabled:hover, & #history .del:hover { color: var(--ink); background: var(--line); }
+  & #history .open:hover, & .btn:hover, & summary:hover, & .chips input:not(:checked):hover + span { background: var(--line); }
+}
+
+/* 複製時暫放文字，畫面上看不到 */
+.copy-source { position: fixed; top: 0; left: 0; opacity: 0; font-size: 16px; }
 
 #toast {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
